@@ -31,6 +31,11 @@ const serverConfigSchema = z.object({
 	videoAgentDir: z.string().min(1),
 	pastedImagesDir: z.string().min(1),
 	pastedTextsDbPath: z.string().min(1),
+	// pasted videos moved to Bunny Stream: name -> guid map + the library they live in
+	bunnyVideosMapPath: z.string().min(1),
+	bunnyVideoLibraryId: z.string(),
+	bunnyVideoLibraryApiKey: z.string(),
+	bunnyVideoCdnHost: z.string(),
 })
 
 const parsed = serverConfigSchema.safeParse({
@@ -41,6 +46,10 @@ const parsed = serverConfigSchema.safeParse({
 	videoAgentDir: path.resolve(root, "_local/video-agent"),
 	pastedImagesDir: path.resolve(root, process.env.PHOTOS_BASE_DIR ?? "_local/pasted-images"),
 	pastedTextsDbPath: path.resolve(root, process.env.TEXTS_DB_PATH ?? "_local/pasted-texts.db"),
+	bunnyVideosMapPath: path.resolve(root, "_local/bunny-videos.json"),
+	bunnyVideoLibraryId: process.env.BUNNY_VIDEO_LIBRARY_ID ?? "",
+	bunnyVideoLibraryApiKey: process.env.BUNNY_VIDEO_LIBRARY_API_KEY ?? "",
+	bunnyVideoCdnHost: process.env.BUNNY_VIDEO_CDN_HOST ?? "",
 })
 if (!parsed.success) {
 	const issues = parsed.error.issues.map((i) => `  ${i.path.join(".")}: ${i.message}`).join("\n")

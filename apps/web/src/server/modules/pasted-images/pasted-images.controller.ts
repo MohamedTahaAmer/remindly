@@ -27,7 +27,10 @@ export class PastedImagesController {
 
 	serve(request: Request, name: string): Response {
 		const file = service.fileOf(name)
-		if (!file) return new Response("not found", { status: 404 })
+		if (!file) {
+			const bunnyUrl = service.bunnyUrlOf(name)
+			return bunnyUrl ? Response.redirect(bunnyUrl, 302) : new Response("not found", { status: 404 })
+		}
 		return rangedFileResponse(request, file, EXT_TO_MIME[path.extname(name).slice(1)] ?? "application/octet-stream", {
 			"cache-control": "public, max-age=31536000, immutable",
 		})
