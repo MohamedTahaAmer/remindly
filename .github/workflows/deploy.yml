@@ -1,0 +1,59 @@
+name: Deploy
+
+# Builds the Remindly image on ovh1 (self-hosted runner label `remindly`) and rolls the `remindly` container from
+# /opt/remindly (deploy/docker-compose.yml, remindly.env, data/), never from a checkout. Push to main only: this repo is
+# public, so nothing here runs on pull requests (outside contributors' runs also need approval in the repo settings).
+# A rollback is a re-run of this workflow on an older commit.
+on:
+  push:
+    branches:
+      - main
+  workflow_dispatch:
+
+concurrency:
+  group: deploy
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  deploy:
+    name: Build + roll (ovh1)
+    runs-on: [self-hosted, remindly]
+    timeout-minutes: 30
+    env:
+      OPT: /opt/remindly
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Build image
+        run: |
+          set -euo pipefail
+          test -f "$OPT/remindly.env" || { echo "::error::$OPT/remindly.env is missing"; exit 1; }
+          # Only the VITE_* values: they are baked into the client bundle at build time.
+          export $(grep -E '^VITE_[A-Z_]+=' "$OPT/remindly.env" | xargs)
+          nice -n 12 docker build \
+            --build-arg VITE_PHOTOS_PUBLIC_URL --build-arg VITE_POSTHOG_KEY \
+            -t remindly:local -t "remindly:${GITHUB_SHA::7}" .
+
+      - name: Roll the container
+        run: |
+          set -euo pipefail
+          mkdir -p "$OPT/data"
+          cp deploy/docker-compose.yml "$OPT/docker-compose.yml"
+          docker compose -f "$OPT/docker-compose.yml" up -d --force-recreate
+          for i in $(seq 40); do
+            s=$(docker inspect -f '{{.State.Health.Status}}' remindly 2>/dev/null || echo missing)
+            [ "$s" = healthy ] && { echo "remindly healthy"; exit 0; }
+            sleep 3
+          done
+          docker logs --tail 80 remindly
+          echo "::error::remindly never became healthy"; exit 1
+
+      # Keeps the last five builds' tags for a quick manual rollback (`docker tag remindly:<sha> remindly:local`).
+      - name: Prune old images
+        if: always()
+        run: |
+          docker images remindly --format '{{.Tag}} {{.ID}}' | grep -v '^local ' | tail -n +6 | awk '{print $2}' | xargs -r docker rmi -f || true
+          docker image prune -f

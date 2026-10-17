@@ -1,0 +1,32 @@
+# Remindly on ovh1, run from the image the deploy workflow built (.github/workflows/deploy.yml copies this file to
+# /opt/remindly). State and secrets live next to it, outside any checkout:
+#   /opt/remindly/remindly.env   DATABASE_URI, Better Auth, AssemblyAI, Bunny, VITE_* (build args)
+#   /opt/remindly/data/          the app's _local: pasted-images, pasted-texts.db, video-agent, bunny-videos.json
+# Caddy (minvo-proxy, on minvo-edge) serves it as remindly.minvo.pro -> remindly:3333.
+name: remindly
+
+services:
+  remindly:
+    image: remindly:local
+    container_name: remindly
+    restart: unless-stopped
+    env_file: /opt/remindly/remindly.env
+    volumes:
+      - /opt/remindly/data:/app/_local
+      # The video agent's AI calls go through the host's Claude Code CLI (subscription auth). The whole ~/.claude is
+      # shared, not copied: its OAuth token rotates, and a copy refreshing on its own would sign the host out.
+      - /home/ubuntu/.local/share/claude:/home/ubuntu/.local/share/claude:ro
+      - /home/ubuntu/.local/bin:/home/ubuntu/.local/bin:ro
+      - /home/ubuntu/.claude:/home/ubuntu/.claude
+      - /home/ubuntu/.claude.json:/home/ubuntu/.claude.json
+    networks:
+      - minvo-edge
+    logging:
+      driver: json-file
+      options:
+        max-size: 10m
+        max-file: "3"
+
+networks:
+  minvo-edge:
+    external: true

@@ -11,3 +11,5 @@ Bun workspace monorepo (modeled on `4_minvo`):
 - `packages/utils` — `@remindly/utils`: `Logger`, promisified `run` (spawn)
 
 Packages export raw `.ts` (no build step); the app bundles them via `ssr.noExternal`. Run scripts from the root (`bun run dev|build|preview|db:push|db:seed` — they proxy with `--cwd`). `.env.local` and `_local/` (runtime data, gitignored) live at the workspace root.
+
+Deploy: `.github/workflows/deploy.yml` builds the Docker image on ovh1 (runner label `remindly`) on every push to main and rolls the `remindly` container from `/opt/remindly` (`deploy/docker-compose.yml`, `remindly.env`, `data/` = the app's `_local` runtime state). Nothing runs from this checkout; `bun run dev` is for development only.
