@@ -1,8 +1,8 @@
 name: Deploy
 
-# Builds the Remindly image on ovh1 (self-hosted runner label `remindly`) and rolls the `remindly` container from
-# /opt/remindly (deploy/docker-compose.yml, remindly.env, data/), never from a checkout. Push to main only: this repo is
-# public, so nothing here runs on pull requests (outside contributors' runs also need approval in the repo settings).
+# Runs on a GitHub-hosted runner and tells ovh1 to build the Remindly image and roll the `remindly` container from
+# /opt/remindly (docker-compose.yml, remindly.env, data/), never from a checkout. The key can only run deploy/gate.sh
+# there. Push to main only: this repo is public, so nothing here runs on pull requests.
 # A rollback is a re-run of this workflow on an older commit.
 on:
   push:
@@ -14,46 +14,35 @@ concurrency:
   group: deploy
   cancel-in-progress: false
 
-permissions:
-  contents: read
+permissions: {}
 
 jobs:
   deploy:
     name: Build + roll (ovh1)
-    runs-on: [self-hosted, remindly]
-    timeout-minutes: 30
-    env:
-      OPT: /opt/remindly
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
     steps:
-      - uses: actions/checkout@v5
-
-      - name: Build image
+      - name: Reach ovh1's deploy gate
+        env:
+          KEY: ${{ secrets.OVH1_DEPLOY_KEY }}
         run: |
           set -euo pipefail
-          test -f "$OPT/remindly.env" || { echo "::error::$OPT/remindly.env is missing"; exit 1; }
-          # Only the VITE_* values: they are baked into the client bundle at build time.
-          export $(grep -E '^VITE_[A-Z_]+=' "$OPT/remindly.env" | xargs)
-          nice -n 12 docker build \
-            --build-arg VITE_PHOTOS_PUBLIC_URL --build-arg VITE_POSTHOG_KEY \
-            -t remindly:local -t "remindly:${GITHUB_SHA::7}" .
+          [ -n "$KEY" ] || { echo "::error::the repo secret OVH1_DEPLOY_KEY is empty"; exit 1; }
+          install -d -m 700 ~/.ssh
+          (umask 077 && printf '%s\n' "$KEY" > ~/.ssh/ovh1-deploy)
+          echo "192.99.45.15 ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAID/5x0JWa9PCKAA3EKWtNWAaDLBIw17uq0GXcJDNHDID" >> ~/.ssh/known_hosts
+          cat >> ~/.ssh/config <<'CONFIG'
+          Host ovh1
+            HostName 192.99.45.15
+            User ubuntu
+            IdentityFile ~/.ssh/ovh1-deploy
+            IdentitiesOnly yes
+            BatchMode yes
+            StrictHostKeyChecking yes
+            ServerAliveInterval 30
+            ServerAliveCountMax 6
+          CONFIG
+          ssh ovh1 check
 
-      - name: Roll the container
-        run: |
-          set -euo pipefail
-          mkdir -p "$OPT/data"
-          cp deploy/docker-compose.yml "$OPT/docker-compose.yml"
-          docker compose -f "$OPT/docker-compose.yml" up -d --force-recreate
-          for i in $(seq 40); do
-            s=$(docker inspect -f '{{.State.Health.Status}}' remindly 2>/dev/null || echo missing)
-            [ "$s" = healthy ] && { echo "remindly healthy"; exit 0; }
-            sleep 3
-          done
-          docker logs --tail 80 remindly
-          echo "::error::remindly never became healthy"; exit 1
-
-      # Keeps the last five builds' tags for a quick manual rollback (`docker tag remindly:<sha> remindly:local`).
-      - name: Prune old images
-        if: always()
-        run: |
-          docker images remindly --format '{{.Tag}} {{.ID}}' | grep -v '^local ' | tail -n +6 | awk '{print $2}' | xargs -r docker rmi -f || true
-          docker image prune -f
+      - name: Build the image and roll the container
+        run: ssh ovh1 deploy "$GITHUB_SHA"
